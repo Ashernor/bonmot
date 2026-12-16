@@ -48,7 +48,7 @@ They work in every app: right-click → **Services**, the shortcuts, or the pen 
 
 ## Install
 
-**Download:** get `Bonmot.zip` from [Releases](../../releases), unzip it, move **Bonmot** to Applications and open it.
+**Download:** get the latest `Bonmot-<version>.zip` from [Releases](../../releases), unzip it, move **Bonmot** to Applications and open it.
 
 **Or build from source** (needs Xcode or the Command Line Tools):
 
