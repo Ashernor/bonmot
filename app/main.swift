@@ -5,7 +5,7 @@ import AppKit
 import ServiceManagement
 
 let script = Bundle.main.path(forResource: "bonmot", ofType: "sh")
-    ?? NSString(string: "~/bonmot/app/bonmot.sh").expandingTildeInPath   // fallback when run unbundled
+    ?? NSString(string: "~/Documents/synced-ai-workspace/bonmot/app/bonmot.sh").expandingTildeInPath   // fallback when run unbundled
 let configDir = NSString(string: "~/.config/bonmot").expandingTildeInPath
 let configPath = configDir + "/config"
 let promptPath = configDir + "/prompt.txt"
@@ -21,6 +21,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
     var busy = false { didSet { updateIcon() } }
     var promptWindow: PromptWindow?
+    let autoCopyItem = NSMenuItem(title: "Copy Answers Automatically", action: #selector(toggleAutoCopy), keyEquivalent: "")
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        // bonmot://copy-answer?app=<bundle id> — sent by bonmot.sh after opening ChatGPT / Claude
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        UserDefaults.standard.register(defaults: ["autoCopy": true])
+    }
+
+    @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URLComponents(string: s), url.host == "copy-answer",
+              let app = url.queryItems?.first(where: { $0.name == "app" })?.value,
+              UserDefaults.standard.bool(forKey: "autoCopy") else { return }
+        AnswerCopier.shared.watch(bundleID: app, notify: notify)
+    }
+
+    @objc func toggleAutoCopy() {
+        let d = UserDefaults.standard
+        d.set(!d.bool(forKey: "autoCopy"), forKey: "autoCopy")
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -39,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "How to Use…", action: #selector(help), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Prompt…", action: #selector(showPrompt), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Advanced Settings…", action: #selector(editConfig), keyEquivalent: "").target = self
+        autoCopyItem.target = self
+        menu.addItem(autoCopyItem)
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(.separator())
@@ -66,10 +89,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        autoCopyItem.state = UserDefaults.standard.bool(forKey: "autoCopy") ? .on : .off
     }
 
     func updateIcon() {
-        item.button?.image = robotIcon(thinking: busy)
+        item.button?.image = menuBarIcon(thinking: busy)
         item.button?.image?.accessibilityDescription = "Bonmot"
     }
 
@@ -103,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         ⌃⌥⌘C  Rephrase in Claude: opens a Claude chat with the prompt ready. Press Enter.
         ⌃⌥⌘G  Rephrase in ChatGPT: the same in ChatGPT.
+                When the answer is ready, Bonmot copies it for you: just press ⌘V.
         ⌃⌥⌘R  Rephrase in Place: your text is rewritten where it is (about 5 s, uses your ChatGPT sign-in).
         ⌃⌥⌘T  Translate in Place: French ⇄ English by default (change it in Prompt…).
 
@@ -210,33 +235,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-// MARK: menu bar icon — a small robot talking (template image, follows light/dark)
+// MARK: copy the answer from the ChatGPT / Claude app
 
-func robotIcon(thinking: Bool) -> NSImage {
+/// Watches the app's window through Accessibility until the answer's own "Copy"
+/// button appears (it does once the answer is finished), then presses it.
+final class AnswerCopier {
+    static let shared = AnswerCopier()
+    private var generation = 0
+    private let marker = "Reply with only the rewritten text."   // ends the prompt bonmot.sh sends
+
+    func watch(bundleID: String, notify: @escaping (String) -> Void) {
+        guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else {
+            notify("Allow Bonmot in System Settings → Privacy & Security → Accessibility to copy answers automatically.")
+            return
+        }
+        generation += 1
+        let gen = generation
+        var baseline: Int?
+        var lastCount = -1, stableTicks = 0, ticks = 0
+
+        func tick() {
+            guard gen == self.generation else { return }        // a newer request replaced this one
+            ticks += 1
+            guard ticks < 300,                                     // give up after ~5 min
+                  let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+            else { return DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tick) }
+            let ax = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)  // Electron apps
+            let (buttons, inOurChat) = Self.scan(ax, marker: self.marker)
+            if baseline == nil {
+                if ticks < 3 { return DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tick) }
+                baseline = buttons.count                           // the new chat has had time to open
+            }
+            stableTicks = buttons.count == lastCount ? stableTicks + 1 : 0
+            lastCount = buttons.count
+            // Only press Copy in the chat that holds Bonmot's prompt (you may have switched chats).
+            if inOurChat, buttons.count > baseline!, stableTicks >= 2, let last = buttons.last {
+                let pb = NSPasteboard.general
+                let before = pb.changeCount
+                AXUIElementPerformAction(last, kAXPressAction as CFString)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    let text = pb.changeCount != before ? pb.string(forType: .string) : nil
+                    if let text, !text.contains(self.marker) {
+                        notify("Answer copied. Press ⌘V to paste it.")
+                    } else {                                       // that was your own message: keep waiting
+                        baseline = buttons.count
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tick)
+                    }
+                }
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tick)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tick)
+    }
+
+    /// "Copy" buttons (any language) in the app's front window, in on-screen order,
+    /// and whether that window shows Bonmot's prompt.
+    static func scan(_ app: AXUIElement, marker: String) -> ([AXUIElement], Bool) {
+        var found: [AXUIElement] = [], visited = 0, hasMarker = false
+        func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
+            var v: AnyObject?
+            return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+        }
+        func walk(_ e: AXUIElement, _ depth: Int) {
+            visited += 1
+            guard visited < 40000, depth < 80 else { return }
+            let role = attr(e, kAXRoleAttribute) as? String
+            if !hasMarker, role == (kAXStaticTextRole as String),
+               let v = attr(e, kAXValueAttribute) as? String, v.contains(marker) { hasMarker = true }
+            if role == (kAXButtonRole as String) {
+                let label = [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
+                    .compactMap { attr(e, $0) as? String }.joined(separator: " ").lowercased()
+                let isCopy = ["copy", "copier", "copiar", "copia", "kopier", "コピー", "复制", "복사"].contains { label.hasPrefix($0) }
+                let isOther = ["link", "lien", "code", "enlace", "codice", "image", "table"].contains { label.contains($0) }
+                if isCopy && !isOther { found.append(e) }
+            }
+            for c in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(c, depth + 1) }
+        }
+        let windows = (attr(app, kAXFocusedWindowAttribute)).map { [$0 as! AXUIElement] }
+            ?? ((attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [])
+        for w in windows { walk(w, 0) }
+        return (found, hasMarker)
+    }
+}
+
+// MARK: menu bar icon — a fountain-pen nib with a spark (template image, follows light/dark)
+
+func menuBarIcon(thinking: Bool) -> NSImage {
     let img = NSImage(size: NSSize(width: 22, height: 18), flipped: false) { _ in
-        NSColor.black.set()
-        let stem = NSBezierPath()
-        stem.move(to: NSPoint(x: 7.5, y: 12)); stem.line(to: NSPoint(x: 7.5, y: 15))
-        stem.lineWidth = 1.4; stem.stroke()
-        NSBezierPath(ovalIn: NSRect(x: 6.1, y: 14.6, width: 2.8, height: 2.8)).fill()          // antenna
-        let head = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 2.5, width: 12, height: 9.5), xRadius: 3, yRadius: 3)
-        head.append(NSBezierPath(ovalIn: NSRect(x: 4.2, y: 6.6, width: 2.4, height: 2.6)))     // eyes
-        head.append(NSBezierPath(ovalIn: NSRect(x: 8.4, y: 6.6, width: 2.4, height: 2.6)))
-        head.append(NSBezierPath(roundedRect: NSRect(x: 5.2, y: 4.2, width: 4.6, height: 1.2), xRadius: 0.6, yRadius: 0.6))
-        head.windingRule = .evenOdd
-        head.fill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 5.5, width: 1.6, height: 3.5), xRadius: 0.8, yRadius: 0.8).fill()   // ears
-        NSBezierPath(roundedRect: NSRect(x: 13.4, y: 5.5, width: 1.6, height: 3.5), xRadius: 0.8, yRadius: 0.8).fill()
-        let bubble = NSBezierPath(roundedRect: NSRect(x: 15.2, y: 10.2, width: 6.3, height: 5.6), xRadius: 2, yRadius: 2)
-        bubble.lineWidth = 1.2; bubble.stroke()
-        let tail = NSBezierPath()
-        tail.move(to: NSPoint(x: 16.4, y: 10.6)); tail.line(to: NSPoint(x: 15.2, y: 8.6)); tail.line(to: NSPoint(x: 18.0, y: 10.4))
-        tail.lineWidth = 1.2; tail.lineJoinStyle = .round; tail.stroke()
+        NSGraphicsContext.current?.saveGraphicsState()
+        let t = NSAffineTransform(); t.translateX(by: 9.5, yBy: 9.5); t.rotate(byDegrees: -35); t.concat()
+        drawNib(NSPoint(x: 0, y: 0), 15, color: .black, cutColor: nil)
+        NSGraphicsContext.current?.restoreGraphicsState()
         if thinking {   // "…" while working
-            for x in [16.5, 18.0, 19.5] { NSBezierPath(ovalIn: NSRect(x: x - 0.1, y: 12.4, width: 1.2, height: 1.2)).fill() }
-        } else {        // two little words
-            NSBezierPath(rect: NSRect(x: 16.9, y: 13.4, width: 3.0, height: 0.9)).fill()
-            NSBezierPath(rect: NSRect(x: 16.9, y: 11.7, width: 2.0, height: 0.9)).fill()
+            for x in [14.6, 17.6, 20.6] { NSBezierPath(ovalIn: NSRect(x: x - 0.9, y: 2.2, width: 1.8, height: 1.8)).fill() }
+        } else {
+            drawSpark(NSPoint(x: 18, y: 4.5), 3.6, color: .black)
         }
         return true
     }

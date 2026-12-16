@@ -4,6 +4,7 @@
 #
 #   bonmot.sh --claude     -> new chat in the Claude app, prompt + text ready to send
 #   bonmot.sh --chatgpt    -> new chat in the ChatGPT app, prompt + text ready to send
+#                             (both then ask the Bonmot app to copy the answer when it's done)
 #   bonmot.sh              -> rephrase in the background and print the result
 #   bonmot.sh --translate  -> translate in the background and print the result
 #   bonmot.sh --raw        -> like no flag, with BONMOT_STYLE as the whole instruction
@@ -86,8 +87,10 @@ if [[ "$MODE" == "--claude" || "$MODE" == "--chatgpt" ]]; then
   Q="$(urlencode "$APP_PROMPT"$'\n\n---\n'"$INPUT")"
   if [[ "$MODE" == "--claude" ]]; then
     open "claude://claude.ai/new?q=$Q" || fail "Could not open the Claude app."
+    open -g "bonmot://copy-answer?app=com.anthropic.claudefordesktop" 2>/dev/null
   else
     open "codex://threads/new?mode=chat&prompt=$Q" || fail "Could not open the ChatGPT app."
+    open -g "bonmot://copy-answer?app=com.openai.codex" 2>/dev/null
   fi
   exit 0
 fi

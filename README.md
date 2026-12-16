@@ -32,7 +32,9 @@ Most AI writing tools for the Mac ask you to paste an **API key** and pay for ev
 | **⌃⌥⌘C** | **Rephrase in Claude**: opens a new Claude chat with your text and the prompt ready to send |
 | **⌃⌥⌘G** | **Rephrase in ChatGPT**: the same in the ChatGPT app |
 
-They work in every app: right-click → **Services**, the shortcuts, or the robot in your menu bar, which also reminds you of the shortcuts.
+With ⌃⌥⌘C and ⌃⌥⌘G, once the answer is finished Bonmot **copies it to your clipboard** for you. Press ⌘V to paste. You can turn this off in the menu.
+
+They work in every app: right-click → **Services**, the shortcuts, or the pen nib in your menu bar, which also reminds you of the shortcuts.
 
 **Tune the prompt** in the menu bar → **Prompt…**: pick a style (Natural, Professional, Friendly, Shorter, Fix mistakes only), edit it, or describe what you want ("more formal, for client emails") and click **Write it for me**. **Try it** on a sample before saving.
 
@@ -56,7 +58,7 @@ cd bonmot
 ./install.sh
 ```
 
-On first launch Bonmot adds its shortcuts, starts at login, and shows a short guide. Clicking actions in the menu bar asks for **Accessibility** permission, which it needs to copy and paste your selection. The keyboard shortcuts work without it.
+On first launch Bonmot adds its shortcuts, starts at login, and shows a short guide. Bonmot asks for **Accessibility** permission. It needs it to copy the answer from the ChatGPT / Claude app and to run actions from the menu bar. The keyboard shortcuts work without it.
 
 If a shortcut does nothing, check **System Settings → Keyboard → Keyboard Shortcuts → Services → Text**. You can change the keys there too.
 
@@ -65,7 +67,7 @@ If a shortcut does nothing, check **System Settings → Keyboard → Keyboard Sh
 ## How it works
 
 - **In place**: Bonmot sends your text to the **ChatGPT app's built-in command-line tool** (Codex, included in the ChatGPT app), which uses your ChatGPT sign-in. The answer replaces your selection. If anything fails, your text is left untouched.
-- **In Claude / ChatGPT**: Bonmot opens the app with a link (`claude://…`, `codex://…`) that fills in a new chat. You read the answer there and can keep chatting.
+- **In Claude / ChatGPT**: Bonmot opens the app with a link (`claude://…`, `codex://…`) that fills in a new chat. You read the answer there and can keep chatting. When the answer is done, Bonmot presses that answer's own **Copy** button through macOS Accessibility, but only in the chat holding its prompt.
 - Everything else is plain macOS: Services (Automator Quick Actions) for the shortcuts, and a small Swift menu bar app.
 
 Settings live in `~/.config/bonmot/` (`prompt.txt`, `translate-to.txt`, and `config` for advanced options such as the model, or using your Claude subscription through [Claude Code](https://claude.com/claude-code) for in-place rewrites).
@@ -88,7 +90,7 @@ Bonmot is an independent project. It is not affiliated with, endorsed by or spon
 ./release.sh   # Developer ID signing + notarization → dist/Bonmot-<version>.zip (see the script header)
 ```
 
-Code: `app/main.swift` (menu bar app, Prompt window, Services installer), `app/bonmot.sh` (talks to the apps), `tools/make-icon.swift` (icon).
+Code: `app/main.swift` (menu bar app, Prompt window, Services installer, answer copier), `app/bonmot.sh` (talks to the apps), `app/Drawing.swift` + `tools/make-icon.swift` (icons).
 
 ## License
 

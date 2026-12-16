@@ -9,14 +9,18 @@ APP="build/Bonmot.app"
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/obj
 
 for arch in arm64 x86_64; do
-  swiftc -O -target $arch-apple-macos13.0 -o build/obj/Bonmot-$arch app/main.swift
+  swiftc -O -target $arch-apple-macos13.0 -o build/obj/Bonmot-$arch app/main.swift app/Drawing.swift
 done
 lipo -create -output "$APP/Contents/MacOS/Bonmot" build/obj/Bonmot-arm64 build/obj/Bonmot-x86_64
 
 cp app/Info.plist "$APP/Contents/"
 cp app/bonmot.sh "$APP/Contents/Resources/" && chmod +x "$APP/Contents/Resources/bonmot.sh"
-swift tools/make-icon.swift build/AppIcon.iconset >/dev/null
+# the icon script has top-level code, so run it as one file together with the shared shapes
+cat app/Drawing.swift tools/make-icon.swift > build/obj/make-icon.swift
+swift build/obj/make-icon.swift build/AppIcon.iconset docs/icon.png
 iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" build/AppIcon.iconset
+
+xattr -cr "$APP"   # synced folders (iCloud, Dropbox…) add Finder metadata that codesign rejects
 
 if [[ -z "$SIGN_IDENTITY" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \

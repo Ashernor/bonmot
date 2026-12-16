@@ -35,4 +35,4 @@ if [[ -d "$HOME/Applications/AI Rephrase.app" || -d "$HOME/.config/ai-rephrase" 
 fi
 
 open "$DEST"
-echo "Installed $DEST: look for the little robot in your menu bar."
+echo "Installed $DEST: look for the pen nib in your menu bar."
