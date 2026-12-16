@@ -17,17 +17,26 @@ IDENTITY="$(security find-identity -v -p codesigning | grep -oE '"Developer ID A
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' app/Info.plist)"
 
 SIGN_IDENTITY="$IDENTITY" ./build.sh
-codesign --force --options runtime --timestamp --sign "$IDENTITY" build/Bonmot.app
-codesign --verify --strict --verbose=2 build/Bonmot.app
+
+# Sign and notarize in a temp folder: synced folders (iCloud, Dropbox…) keep adding
+# Finder metadata to the app, which codesign and notarization reject.
+WORK="$(mktemp -d -t bonmot-release)"
+trap 'rm -rf "$WORK"' EXIT
+APP="$WORK/Bonmot.app"
+ditto --noextattr build/Bonmot.app "$APP"
+xattr -cr "$APP"
+codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+codesign --verify --strict --verbose=2 "$APP"
+
+ditto -c -k --keepParent "$APP" "$WORK/Bonmot.zip"
+xcrun notarytool submit "$WORK/Bonmot.zip" --keychain-profile "$PROFILE" --wait
+xcrun stapler staple "$APP"
+spctl --assess --type execute --verbose "$APP"
 
 mkdir -p dist
 ZIP="dist/Bonmot-$VERSION.zip"
 rm -f "$ZIP"
-ditto -c -k --keepParent build/Bonmot.app "$ZIP"
-xcrun notarytool submit "$ZIP" --keychain-profile "$PROFILE" --wait
-xcrun stapler staple build/Bonmot.app
-rm -f "$ZIP" && ditto -c -k --keepParent build/Bonmot.app "$ZIP"
-spctl --assess --type execute --verbose build/Bonmot.app
+ditto -c -k --keepParent "$APP" "$ZIP"
 echo "Ready: $ZIP"
 
 if [[ "$1" == "--publish" ]]; then
