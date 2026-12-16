@@ -1,0 +1,14 @@
+# build output
+build/
+dist/
+*.iconset/
+
+# never publish assistant / editor / OS files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json
+.vscode/
+.idea/
+.DS_Store
+.env
